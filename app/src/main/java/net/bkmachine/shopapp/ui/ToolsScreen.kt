@@ -11,12 +11,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onKeyEvent
-import androidx.compose.ui.platform.LocalTextInputService
+import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.awaitCancellation
 import net.bkmachine.shopapp.MainViewModel
 import net.bkmachine.shopapp.NavigationTabs
 import net.bkmachine.shopapp.R
@@ -66,8 +67,11 @@ fun ToolsScreen(viewModel: MainViewModel) {
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    CompositionLocalProvider(
-                        LocalTextInputService provides null
+                    // Keep the soft keyboard closed: the quantity is typed on the scanner's
+                    // hardware keypad. Never starting a text input session blocks the IME,
+                    // while hardware key events still reach the field.
+                    InterceptPlatformTextInput(
+                        interceptor = { _, _ -> awaitCancellation() }
                     ) {
                         Text(
                             text = viewModel.userMessage,

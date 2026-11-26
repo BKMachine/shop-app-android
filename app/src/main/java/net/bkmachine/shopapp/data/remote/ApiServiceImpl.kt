@@ -79,6 +79,32 @@ class ApiServiceImpl(
         return client.get(HttpRoutes.RECENT_UPLOADS)
     }
 
+    // Printers
+    override suspend fun getPrinters(): HttpResponse {
+        return client.get(HttpRoutes.PRINTERS)
+    }
+
+    override suspend fun printPhoto(
+        printerId: String,
+        imageBytes: ByteArray,
+        caption: String,
+        timestamp: String
+    ): HttpResponse {
+        val url = HttpRoutes.PRINT_PHOTO.replace(":id", printerId.encodeURLPath())
+        return client.post(url) {
+            setBody(MultiPartFormDataContent(
+                formData {
+                    append("timestamp", timestamp)
+                    if (caption.isNotBlank()) append("caption", caption)
+                    append("image", imageBytes, Headers.build {
+                        append(HttpHeaders.ContentType, "image/jpeg")
+                        append(HttpHeaders.ContentDisposition, "filename=\"photo.jpg\"")
+                    })
+                }
+            ))
+        }
+    }
+
     // Common
     override suspend fun registerDevice(request: DeviceRegistrationRequest): HttpResponse {
         return client.post(HttpRoutes.REGISTER_DEVICE) {

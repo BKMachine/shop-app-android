@@ -13,7 +13,7 @@ class DeviceIdentityManager(context: Context) {
             deviceId = UUID.randomUUID().toString()
             prefs.edit().putString(KEY_DEVICE_ID, deviceId).apply()
         }
-        return deviceId!!
+        return deviceId
     }
 
     fun getSavedDisplayName(): String? {

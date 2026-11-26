@@ -2,13 +2,13 @@ package net.bkmachine.shopapp
 
 import android.content.Context
 import android.content.IntentFilter
-import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -182,11 +182,11 @@ class MainActivity : ComponentActivity() {
         if (isReceiverRegistered) return
         try {
             val filter = IntentFilter(barcodeScannerReceiver.QR_ACTION)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                registerReceiver(barcodeScannerReceiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                registerReceiver(barcodeScannerReceiver, filter)
-            }
+            // Exported so the scanner service (another app) can deliver scans.
+            // ContextCompat adds the flag on Android 13+ and omits it on older scanners.
+            ContextCompat.registerReceiver(
+                this, barcodeScannerReceiver, filter, ContextCompat.RECEIVER_EXPORTED
+            )
             isReceiverRegistered = true
             Log.d("MainActivity", "Scanner receiver registered")
         } catch (e: Exception) {

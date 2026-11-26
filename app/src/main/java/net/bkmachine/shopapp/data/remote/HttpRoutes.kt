@@ -16,7 +16,11 @@ object HttpRoutes {
     // Images
     const val IMAGE_UPLOAD = "$BASE_URL/images/uploads/file"
     const val RECENT_UPLOADS = "$BASE_URL/images/uploads/recent"
-    
+
+    // Printers
+    const val PRINTERS = "$BASE_URL/printers"
+    const val PRINT_PHOTO = "$BASE_URL/printers/:id/print"
+
     // Common
     const val REGISTER_DEVICE = "$BASE_URL/devices/register"
     const val GET_DEVICE_ME = "$BASE_URL/devices/me"

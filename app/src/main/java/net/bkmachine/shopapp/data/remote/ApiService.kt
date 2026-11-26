@@ -20,7 +20,16 @@ interface ApiService {
     // Images
     suspend fun uploadImage(imageBytes: ByteArray, fileName: String): HttpResponse
     suspend fun getRecentUploads(): HttpResponse
-    
+
+    // Printers
+    suspend fun getPrinters(): HttpResponse
+    suspend fun printPhoto(
+        printerId: String,
+        imageBytes: ByteArray,
+        caption: String,
+        timestamp: String
+    ): HttpResponse
+
     // Common
     suspend fun registerDevice(request: DeviceRegistrationRequest): HttpResponse
     suspend fun getDeviceMe(): HttpResponse

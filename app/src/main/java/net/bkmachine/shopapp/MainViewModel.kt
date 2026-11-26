@@ -1,6 +1,7 @@
 package net.bkmachine.shopapp
 
 import android.content.Context
+import android.content.SharedPreferences
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -14,10 +15,13 @@ import io.ktor.client.call.body
 import io.ktor.client.statement.HttpResponse
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import net.bkmachine.shopapp.data.local.DeviceIdentityManager
+import net.bkmachine.shopapp.data.local.PhotoPrintPreparer
 import net.bkmachine.shopapp.data.remote.ApiService
 import net.bkmachine.shopapp.data.remote.HttpRoutes
 import net.bkmachine.shopapp.data.remote.dto.ApiErrorResponse
@@ -25,9 +29,12 @@ import net.bkmachine.shopapp.data.remote.dto.DeviceInfo
 import net.bkmachine.shopapp.data.remote.dto.DeviceRegistrationRequest
 import net.bkmachine.shopapp.data.remote.dto.DeviceRegistrationResponse
 import net.bkmachine.shopapp.data.remote.dto.PartResponse
+import net.bkmachine.shopapp.data.remote.dto.PrinterDto
+import net.bkmachine.shopapp.data.remote.dto.ServerErrorResponse
 import net.bkmachine.shopapp.data.remote.dto.ToolPickRequest
 import net.bkmachine.shopapp.data.remote.dto.ToolResponse
 import net.bkmachine.shopapp.ui.theme.Background
+import java.io.File
 
 enum class AppMode {
     MAIN, TOOLS, PARTS, IMAGES
@@ -87,6 +94,24 @@ class MainViewModel : ViewModel() {
     var imageUploadStatus by mutableStateOf<String?>(null)
         private set
 
+    // Photo Printing State
+    var printers by mutableStateOf<List<PrinterDto>>(emptyList())
+        private set
+    var selectedPrinterId by mutableStateOf<String?>(null)
+        private set
+    var isLoadingPrinters by mutableStateOf(false)
+        private set
+    var printersError by mutableStateOf<String?>(null)
+        private set
+    var isPrinting by mutableStateOf(false)
+        private set
+    var printStatus by mutableStateOf<String?>(null)
+        private set
+    /** The print dialog's "Also upload to server" checkbox; remembered between prints. */
+    var uploadWithPrint by mutableStateOf(false)
+        private set
+    private var appPrefs: SharedPreferences? = null
+
     // Device Registration State
     var showRegistrationScreen by mutableStateOf(false)
         private set
@@ -112,13 +137,15 @@ class MainViewModel : ViewModel() {
     fun init(context: Context) {
         if (_deviceIdentityManager == null) {
             _deviceIdentityManager = DeviceIdentityManager(context.applicationContext)
-            _api = ApiService.create(deviceIdentityManager!!)
+            _api = ApiService.create(deviceIdentityManager)
             
             val fullId = deviceIdentityManager.getOrCreateDeviceId()
             deviceIdSuffix = if (fullId.length > 8) fullId.takeLast(8) else fullId
 
             val prefs = context.getSharedPreferences("app_prefs", Context.MODE_PRIVATE)
-            
+            appPrefs = prefs
+            uploadWithPrint = prefs.getBoolean(KEY_UPLOAD_WITH_PRINT, false)
+
             // Load last app mode
             val lastMode = prefs.getString("last_mode", AppMode.MAIN.name)
             appMode = AppMode.valueOf(lastMode ?: AppMode.MAIN.name)
@@ -669,6 +696,105 @@ class MainViewModel : ViewModel() {
                 imageUploadStatus = null
             }
         }
+    }
+
+    // Photo printing
+
+    /** Loads the printers marked "Show in Android app" and picks the last one used. */
+    fun loadPrinters() {
+        if (isLoadingPrinters) return
+        viewModelScope.launch {
+            isLoadingPrinters = true
+            printersError = null
+            try {
+                val response = api.getPrinters()
+                if (response.status.value in 200..299) {
+                    val available = response.body<List<PrinterDto>>().filter { it.showInAndroid }
+                    printers = available
+                    val lastId = appPrefs?.getString(KEY_LAST_PRINTER, null)
+                    selectedPrinterId = available.firstOrNull { it.id == lastId }?.id
+                        ?: available.firstOrNull()?.id
+                    if (available.isEmpty()) {
+                        printersError = "No printers are set up for the app. Add one in the web app under Settings > Printers."
+                    }
+                } else {
+                    printersError = "Could not load printers: ${printErrorMessage(response)}"
+                }
+            } catch (t: Throwable) {
+                printersError = "Could not load printers: ${t.localizedMessage ?: t.toString()}"
+            } finally {
+                isLoadingPrinters = false
+            }
+        }
+    }
+
+    fun selectPrinter(printerId: String) {
+        selectedPrinterId = printerId
+        appPrefs?.edit()?.putString(KEY_LAST_PRINTER, printerId)?.apply()
+    }
+
+    fun updateUploadWithPrint(value: Boolean) {
+        uploadWithPrint = value
+        appPrefs?.edit()?.putBoolean(KEY_UPLOAD_WITH_PRINT, value)?.apply()
+    }
+
+    /**
+     * Prints the photo fit to a letter page with the capture time and optional caption.
+     * With [alsoUpload], the original photo is uploaded to the server as well, the
+     * same as the Upload button.
+     */
+    fun printPhoto(file: File, caption: String, alsoUpload: Boolean) {
+        val printer = printers.firstOrNull { it.id == selectedPrinterId } ?: return
+        if (isPrinting) return
+        selectPrinter(printer.id)
+        updateUploadWithPrint(alsoUpload)
+
+        viewModelScope.launch {
+            isPrinting = true
+            printStatus = "Printing on ${printer.name}..."
+            var pendingUpload: ByteArray? = null
+            try {
+                val photo = withContext(Dispatchers.IO) {
+                    if (alsoUpload) pendingUpload = file.readBytes()
+                    PhotoPrintPreparer.prepare(file)
+                }
+                // Start the upload only once the file has been read: a successful upload
+                // clears the photo from the screen and deletes the file.
+                pendingUpload?.let { uploadImage(it, file.name) }
+                pendingUpload = null
+
+                val response = api.printPhoto(printer.id, photo.jpeg, caption.trim(), photo.timestamp)
+                if (response.status.value in 200..299) {
+                    printStatus = "Sent to ${printer.name}"
+                    triggerFlash(FlashType.SUCCESS)
+                } else {
+                    printStatus = "Print failed: ${printErrorMessage(response)}"
+                    triggerFlash(FlashType.FAILURE)
+                }
+            } catch (t: Throwable) {
+                Log.e("MainViewModel", "Photo print failed", t)
+                printStatus = "Print failed: ${t.localizedMessage ?: t.toString()}"
+                triggerFlash(FlashType.FAILURE)
+            } finally {
+                // If the photo couldn't be prepared for printing, still upload it when asked.
+                pendingUpload?.let { uploadImage(it, file.name) }
+                isPrinting = false
+                delay(4000)
+                if (!isPrinting) printStatus = null
+            }
+        }
+    }
+
+    private suspend fun printErrorMessage(response: HttpResponse): String {
+        val isJson = response.contentType()?.match(ContentType.Application.Json) == true
+        if (!isJson) return "Access Restricted. Ensure you are on the BK LAN."
+        val body = runCatching { response.body<ServerErrorResponse>() }.getOrNull()
+        return body?.error ?: body?.message ?: response.status.toString()
+    }
+
+    companion object {
+        private const val KEY_LAST_PRINTER = "last_printer_id"
+        private const val KEY_UPLOAD_WITH_PRINT = "upload_with_print"
     }
 }
 

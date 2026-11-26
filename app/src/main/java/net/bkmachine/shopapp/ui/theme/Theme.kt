@@ -55,6 +55,8 @@ fun ShopAppTheme(
     if (!view.isInEditMode) {
         SideEffect {
             val window = (view.context as Activity).window
+            // Deprecated, but still the way to colour the status bar on targetSdk 34 / Android 10 scanners.
+            @Suppress("DEPRECATION")
             window.statusBarColor = colorScheme.primary.toArgb()
             // isAppearanceLightStatusBars = true means DARK icons (for light backgrounds)
             // We want dark icons in Light Mode and light icons in Dark Mode
